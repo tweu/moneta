@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Moneta — Персональный финансовый планировщик</title>
+  <script>
+    // Ловушка ошибок для отображения проблем в Telegram WebApp
+    window.onerror = function(msg, url, lineNo, columnNo, error) {
+      var d = document.createElement('div');
+      d.style = 'position:fixed;top:0;left:0;right:0;background:#d32f2f;color:white;padding:12px;z-index:999999;font-size:13px;font-family:sans-serif;word-break:break-all;box-shadow:0 2px 8px rgba(0,0,0,0.5);';
+      d.innerHTML = '<b>Ошибка:</b> ' + msg + '<br><small>' + url + ':' + lineNo + '</small>';
+      if (document.body) document.body.appendChild(d);
+      return false;
+    };
+  </script>
+  <link rel="stylesheet" href="styles.css?v=1.2">
+  <!-- Telegram WebApp SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Chart.js для финансовых графиков -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+</head>
+<body>
+
+  <div class="app-container">
+    <!-- Шапка -->
+    <header class="header">
+      <div class="logo-area">
+        <h1>🪙 Moneta</h1>
+      </div>
+      <div id="user-badge" class="user-badge">Загрузка...</div>
+    </header>
+
+    <!-- Предупреждение о дефиците / превышении лимита (если есть) -->
+    <div id="global-alert-container"></div>
+
+    <!-- ==================== 1. ГЛАВНАЯ ВКЛАДКА ==================== -->
+    <section id="view-home" class="view-section">
+      <!-- Карточка общего баланса -->
+      <div class="card balance-card">
+        <div class="card-title" style="justify-content: center;">Общий баланс</div>
+        <div id="home-balance" class="balance-amount">0 сом</div>
+        <div class="balance-stats">
+          <div class="stat-item">
+            <span class="stat-label">Доходы (мес)</span>
+            <span id="home-month-income" class="stat-val income">+0 сом</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Расходы (мес)</span>
+            <span id="home-month-expense" class="stat-val expense">-0 сом</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Быстрые действия -->
+      <div class="quick-actions">
+        <button class="btn-action" onclick="app.openModal('modal-add-tx', 'expense')">
+          <span class="icon">💸</span>
+          <span>Расход</span>
+        </button>
+        <button class="btn-action" onclick="app.openModal('modal-add-tx', 'income')">
+          <span class="icon">💰</span>
+          <span>Доход</span>
+        </button>
+        <button class="btn-action" onclick="app.openModal('modal-add-goal')">
+          <span class="icon">🎯</span>
+          <span>Цель</span>
+        </button>
+      </div>
+
+      <!-- Карточка Бюджета -->
+      <div class="card">
+        <div class="card-title">
+          <span>Бюджет на месяц</span>
+          <button class="btn btn-secondary btn-sm" onclick="app.openModal('modal-budget')">⚙️ План</button>
+        </div>
+        <div class="budget-details">
+          <span>Потрачено: <strong id="budget-spent-txt">0 сом</strong></span>
+          <span>Лимит: <strong id="budget-limit-txt">0 сом</strong></span>
+        </div>
+        <div class="progress-bar-bg">
+          <div id="budget-progress-bar" class="progress-bar-fill" style="width: 0%;"></div>
+        </div>
+        <div class="budget-details" style="margin-top: 6px;">
+          <span>Доступно на траты:</span>
+          <strong id="budget-available-txt" style="color: var(--accent-color);">0 сом</strong>
+        </div>
+      </div>
+
+      <!-- Активные финансовые цели -->
+      <div class="card">
+        <div class="card-title">
+          <span>Активные цели</span>
+          <a href="javascript:void(0)" onclick="app.switchTab('goals')" style="color: var(--primary-blue); text-decoration: none; font-size: 12px;">Все цели →</a>
+        </div>
+        <div id="home-goals-list">
+          <!-- Заполняется динамически -->
+        </div>
+      </div>
+
+      <!-- Последние операции -->
+      <div class="card">
+        <div class="card-title">
+          <span>Последние операции</span>
+          <a href="javascript:void(0)" onclick="app.switchTab('operations')" style="color: var(--primary-blue); text-decoration: none; font-size: 12px;">История →</a>
+        </div>
+        <div id="home-recent-txs">
+          <!-- Заполняется динамически -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. ОПЕРАЦИИ ==================== -->
+    <section id="view-operations" class="view-section" style="display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h2 style="font-size: 18px;">История операций</h2>
+        <button class="btn btn-sm" onclick="app.openModal('modal-add-tx', 'expense')">+ Добавить</button>
+      </div>
+
+      <!-- Фильтры периода -->
+      <div class="pill-tabs">
+        <button class="pill-tab active" onclick="app.filterTransactionsPeriod('month', this)">За 30 дней</button>
+        <button class="pill-tab" onclick="app.filterTransactionsPeriod('week', this)">За 7 дней</button>
+        <button class="pill-tab" onclick="app.filterTransactionsPeriod('all', this)">За всё время</button>
+      </div>
+
+      <!-- Фильтр по типу -->
+      <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+        <select id="filter-tx-type" class="form-select" onchange="app.filterTransactionsType(this.value)">
+          <option value="">Все типы (доходы и расходы)</option>
+          <option value="expense">Только расходы</option>
+          <option value="income">Только доходы</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <div id="operations-list">
+          <!-- Заполняется динамически -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. ЦЕЛИ И НОУТБУКИ ==================== -->
+    <section id="view-goals" class="view-section" style="display: none;">
+      <!-- Переключатель подвкладок -->
+      <div class="pill-tabs" style="margin-bottom: 14px;">
+        <button id="subtab-my-goals" class="pill-tab active" onclick="app.switchGoalsSubtab('my-goals')">🎯 Мои цели</button>
+        <button id="subtab-laptops" class="pill-tab" onclick="app.switchGoalsSubtab('laptops')">🛍️ Каталог товаров</button>
+      </div>
+
+      <!-- Подвкладка 1: Мои цели -->
+      <div id="goals-subtab-content-my-goals">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <h2 style="font-size: 17px;">Планы накоплений</h2>
+          <button class="btn btn-sm" onclick="app.openModal('modal-add-goal')">+ Новая цель</button>
+        </div>
+        <div id="goals-full-list">
+          <!-- Заполняется динамически -->
+        </div>
+      </div>
+
+      <!-- Подвкладка 2: Каталог товаров Бишкека -->
+      <div id="goals-subtab-content-laptops" style="display: none;">
+        <input type="text" id="laptop-search-input" class="search-box" placeholder="Поиск товара, бренда или параметров (напр. ноутбук, телефон, наушники)..." oninput="app.searchLaptops(this.value)">
+
+        <div style="display: flex; gap: 6px; margin-bottom: 12px;">
+          <select id="laptop-store-filter" class="form-select" onchange="app.filterLaptopStore(this.value)">
+            <option value="">Все магазины Бишкека</option>
+            <option value="DNS Shop KG">DNS Shop KG</option>
+            <option value="Baasy.kg">Baasy.kg (Агрегатор)</option>
+            <option value="Wizard Computers">Wizard Computers</option>
+            <option value="NetCo.kg">NetCo.kg</option>
+            <option value="Softech KG">Softech KG</option>
+          </select>
+        </div>
+
+        <div id="laptops-catalog-list">
+          <!-- Заполняется динамически -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. АНАЛИТИКА ==================== -->
+    <section id="view-analytics" class="view-section" style="display: none;">
+      <h2 style="font-size: 18px; margin-bottom: 12px;">Финансовая аналитика</h2>
+
+      <div class="pill-tabs">
+        <button class="pill-tab active" onclick="app.loadAnalytics('month', this)">30 дней</button>
+        <button class="pill-tab" onclick="app.loadAnalytics('week', this)">7 дней</button>
+        <button class="pill-tab" onclick="app.loadAnalytics('all', this)">Всё время</button>
+      </div>
+
+      <!-- Сводная статистика -->
+      <div class="card" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: center;">
+        <div>
+          <div class="stat-label">Доходы</div>
+          <div id="analytics-income" class="stat-val income" style="font-size: 18px;">0 сом</div>
+        </div>
+        <div>
+          <div class="stat-label">Расходы</div>
+          <div id="analytics-expense" class="stat-val expense" style="font-size: 18px;">0 сом</div>
+        </div>
+        <div>
+          <div class="stat-label">Чистый остаток</div>
+          <div id="analytics-net" class="stat-val" style="font-size: 16px;">0 сом</div>
+        </div>
+        <div>
+          <div class="stat-label">В целях</div>
+          <div id="analytics-goals-saved" class="stat-val" style="font-size: 16px; color: var(--primary-blue);">0 сом</div>
+        </div>
+      </div>
+
+      <!-- График расходов по категориям -->
+      <div class="card">
+        <div class="card-title">Расходы по категориям</div>
+        <div style="position: relative; max-width: 280px; margin: 0 auto 16px;">
+          <canvas id="categoryChart"></canvas>
+        </div>
+        <div id="analytics-category-list">
+          <!-- Список с долями процентов -->
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ==================== МОДАЛЬНЫЕ ОКНА ==================== -->
+
+  <!-- Модалка: Добавление операции (Расход / Доход) -->
+  <div id="modal-add-tx" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-tx-title" class="modal-title">Добавить операцию</h3>
+        <button class="close-btn" onclick="app.closeModal('modal-add-tx')">&times;</button>
+      </div>
+      <form id="form-add-tx" onsubmit="app.handleCreateTransaction(event)">
+        <div class="form-group">
+          <label class="form-label">Тип операции</label>
+          <select id="tx-type" class="form-select" onchange="app.onTxTypeChanged(this.value)" required>
+            <option value="expense">Расход</option>
+            <option value="income">Доход</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Сумма (сом, KGS)</label>
+          <input type="number" id="tx-amount" class="form-input" placeholder="Например: 1200" min="1" step="any" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Категория</label>
+          <select id="tx-category" class="form-select" required>
+            <!-- Заполняется в JS -->
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Дата операции</label>
+          <input type="date" id="tx-date" class="form-input" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Заметка / комментарий (необязательно)</label>
+          <input type="text" id="tx-note" class="form-input" placeholder="Например: обед с коллегами">
+        </div>
+        <button type="submit" class="btn" style="width: 100%;">Сохранить</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка: Добавление финансовой цели -->
+  <div id="modal-add-goal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Новая финансовая цель</h3>
+        <button class="close-btn" onclick="app.closeModal('modal-add-goal')">&times;</button>
+      </div>
+      <form id="form-add-goal" onsubmit="app.handleCreateGoal(event)">
+        <input type="hidden" id="goal-product-id">
+        <div class="form-group">
+          <label class="form-label">Название цели</label>
+          <input type="text" id="goal-title" class="form-input" placeholder="Например: Ноутбук, телефон, авто или ремонт" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Полная целевая стоимость (сом)</label>
+          <input type="number" id="goal-target-amount" class="form-input" placeholder="42000" min="1" step="any" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Уже накоплено (сом)</label>
+          <input type="number" id="goal-saved-amount" class="form-input" placeholder="5000" min="0" step="any" value="0">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Желаемая дата покупки</label>
+          <input type="date" id="goal-target-date" class="form-input" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Приоритет</label>
+          <select id="goal-priority" class="form-select">
+            <option value="medium">Средний</option>
+            <option value="high">Высокий (срочно)</option>
+            <option value="low">Низкий (по возможности)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn" style="width: 100%;">Рассчитать и сохранить цель</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка: Взнос в цель -->
+  <div id="modal-contribute-goal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Пополнить накопления</h3>
+        <button class="close-btn" onclick="app.closeModal('modal-contribute-goal')">&times;</button>
+      </div>
+      <form id="form-contribute-goal" onsubmit="app.handleContributeGoal(event)">
+        <input type="hidden" id="contribute-goal-id">
+        <div class="form-group">
+          <label class="form-label">Сумма взноса (сом)</label>
+          <input type="number" id="contribute-amount" class="form-input" placeholder="Например: 1500" min="1" step="any" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Заметка</label>
+          <input type="text" id="contribute-note" class="form-input" placeholder="Взнос с аванса">
+        </div>
+        <button type="submit" class="btn btn-success" style="width: 100%;">Внести в накопления</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка: Сценарии накопления цели -->
+  <div id="modal-goal-scenarios" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="scenarios-modal-title" class="modal-title">Сценарии накопления</h3>
+        <button class="close-btn" onclick="app.closeModal('modal-goal-scenarios')">&times;</button>
+      </div>
+      <div id="scenarios-container">
+        <!-- Заполняется динамически -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка: Настройка бюджета -->
+  <div id="modal-budget" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Настройки бюджета</h3>
+        <button class="close-btn" onclick="app.closeModal('modal-budget')">&times;</button>
+      </div>
+      <form id="form-budget" onsubmit="app.handleSaveBudget(event)">
+        <div class="form-group">
+          <label class="form-label">Лимит расходов (сом / мес)</label>
+          <input type="number" id="budget-limit-input" class="form-input" placeholder="30000" min="0" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Обязательные расходы (аренда, комм. услуги)</label>
+          <input type="number" id="budget-mandatory-input" class="form-input" placeholder="10000" min="0" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Финансовый резерв / подушка (сом / мес)</label>
+          <input type="number" id="budget-reserve-input" class="form-input" placeholder="5000" min="0" required>
+        </div>
+        <button type="submit" class="btn" style="width: 100%;">Сохранить бюджет</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== НАВИГАЦИОННАЯ ПАНЕЛЬ ==================== -->
+  <nav class="tab-bar">
+    <button class="tab-btn active" onclick="app.switchTab('home')">
+      <span class="tab-icon">🏠</span>
+      <span>Главная</span>
+    </button>
+    <button class="tab-btn" onclick="app.switchTab('operations')">
+      <span class="tab-icon">💳</span>
+      <span>Операции</span>
+    </button>
+    <button class="tab-btn" onclick="app.switchTab('goals')">
+      <span class="tab-icon">🎯</span>
+      <span>Цели</span>
+    </button>
+    <button class="tab-btn" onclick="app.switchTab('analytics')">
+      <span class="tab-icon">📊</span>
+      <span>Аналитика</span>
+    </button>
+  </nav>
+
+  <script src="app.js?v=1.2"></script>
+</body>
+</html>
+
